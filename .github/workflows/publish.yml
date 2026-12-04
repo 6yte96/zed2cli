@@ -75,7 +75,20 @@ jobs:
       - name: Publish to npm
         if: steps.version.outputs.publish == 'true'
         # No token and no --provenance: trusted publishing supplies both.
-        run: npm publish
+        # npm may stage the version instead of publishing it when the trust
+        # relationship only allows staged publishes. A 409 for an already
+        # staged version means that stage exists and is waiting for the
+        # maintainer's 2FA approval, so it must not fail the run.
+        run: |
+          set -o pipefail
+          if npm publish 2>&1 | tee /tmp/npm-publish.log; then
+            exit 0
+          fi
+          if grep -q 'Cannot publish over previously staged version' /tmp/npm-publish.log; then
+            echo "::warning::zed2cli@${{ steps.version.outputs.version }} is staged on npm and waits for 2FA approval."
+            exit 0
+          fi
+          exit 1
 
       - name: Tag the release
         if: steps.version.outputs.publish == 'true'
