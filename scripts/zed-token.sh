@@ -63,6 +63,18 @@ extract_credentials() {
     echo -e "${GREEN}OK${NC} Found credentials for user ID: ${YELLOW}$USER_ID${NC}"
 }
 
+# Ask cloud.zed.dev which organization to mint the LLM token for.
+# The llm_tokens endpoint requires an organization_id in the body; an empty
+# object is rejected with HTTP 400 since Zed's 2026 API change.
+fetch_organization_id() {
+    local user_id="$1" secret="$2" body
+    [ -n "$user_id" ] && [ -n "$secret" ] || return 1
+    body=$(curl -s -X GET "https://cloud.zed.dev/client/users/me" \
+      -H "Authorization: $user_id $secret")
+    ORG_ID=$(printf '%s' "$body" | jq -r '.default_organization_id // .organizations[0].id // ""' 2>/dev/null)
+    [ -n "$ORG_ID" ] && [ "$ORG_ID" != "null" ]
+}
+
 # Verify authentication with Zed API
 verify_auth() {
     echo -e "${BLUE}Verifying authentication...${NC}"
@@ -82,6 +94,7 @@ verify_auth() {
     fi
 
     GITHUB_LOGIN=$(echo "$BODY" | jq -r '.user.github_login' 2>/dev/null)
+    ORG_ID=$(echo "$BODY" | jq -r '.default_organization_id // .organizations[0].id // ""' 2>/dev/null)
     echo -e "${GREEN}OK${NC} Authenticated as: ${YELLOW}$GITHUB_LOGIN${NC}"
 }
 
@@ -89,10 +102,15 @@ verify_auth() {
 get_jwt_token() {
     echo -e "${BLUE}Requesting LLM JWT token...${NC}"
 
+    if [ -z "$ORG_ID" ] && ! fetch_organization_id "$USER_ID" "$SECRET_JSON"; then
+        echo -e "${RED}Error: could not determine your Zed organization ID.${NC}"
+        exit 1
+    fi
+
     JWT_RESPONSE=$(curl -s -w "\nHTTP_STATUS:%{http_code}" -X POST "https://cloud.zed.dev/client/llm_tokens" \
       -H "Content-Type: application/json" \
       -H "Authorization: $USER_ID $SECRET_JSON" \
-      -d '{}')
+      -d "{\"organization_id\":\"$ORG_ID\"}")
 
     HTTP_STATUS=$(echo "$JWT_RESPONSE" | grep "HTTP_STATUS:" | cut -d: -f2)
     BODY=$(echo "$JWT_RESPONSE" | sed '/HTTP_STATUS:/d')
@@ -192,6 +210,8 @@ save_to_file() {
 
 ACCESS_TOKEN_FILE="${ZED_ACCESS_TOKEN_FILE:-$HOME/.zed_access_token}"
 JWT_FILE="${ZED_TOKEN_FILE:-${ZED_JWT_FILE:-$HOME/.zed_jwt_token}}"
+# Cached per run; the llm_tokens endpoint needs it in the request body.
+ORG_ID=""
 
 # Read the long-lived access token + user id from the system keyring.
 read_keyring() {
@@ -217,10 +237,16 @@ read_access_token_file() {
 exchange_for_jwt() {
     local user_id="$1" secret="$2" resp code token
     [ -n "$user_id" ] && [ -n "$secret" ] || return 1
+    if [ -z "$ORG_ID" ]; then
+        fetch_organization_id "$user_id" "$secret" || {
+            echo "[token] WARN: could not read your organization id from /client/users/me" >&2
+            return 1
+        }
+    fi
     resp=$(curl -s -w '\n%{http_code}' -X POST "https://cloud.zed.dev/client/llm_tokens" \
         -H "Content-Type: application/json" \
         -H "Authorization: $user_id $secret" \
-        -d '{}')
+        -d "{\"organization_id\":\"$ORG_ID\"}")
     code=$(echo "$resp" | tail -1)
     token=$(echo "$resp" | sed '$d' | jq -r '.token // ""' 2>/dev/null)
     [ "$code" = "200" ] && [ -n "$token" ] && [ "$token" != "null" ] && { printf '%s' "$token"; return 0; }

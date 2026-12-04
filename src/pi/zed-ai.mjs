@@ -22,20 +22,22 @@
  *        zed2cli install-pi
  *      (or load it ad-hoc with:  pi -e /path/to/zed2cli/src/pi/zed-ai.mjs)
  *   3. Use it:
- *        pi --provider zed-ai --model zed-ai/claude-sonnet-4-6 "hello"
+ *        pi --provider zed-ai --model zed-ai/gpt-6-luna "hello"
  *        # or set it as default in `pi config` / settings.json
  *
  * Env vars:
  *   ZED_PROXY_URL  base URL of the bridge proxy (default http://127.0.0.1:8787/v1)
  */
 
-// Mirrors src/models.mjs, verified against GET https://cloud.zed.dev/models
-// (Zed Student plan, 2026-08-12). Provider keys: anthropic | open_ai | google.
+// Mirrors src/models.mjs. The bridge proxy serves the live /v1/models list for
+// your plan; this inline copy keeps pi able to render names and limits offline.
+// Provider keys: anthropic | open_ai | google.
 const ZED_MODELS = [
     { id: "claude-sonnet-5", name: "Claude Sonnet 5", reasoning: true, images: true, context: 1000000, output: 128000 },
     { id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6", reasoning: true, images: true, context: 1000000, output: 64000 },
     { id: "claude-sonnet-4-5", name: "Claude Sonnet 4.5", reasoning: true, images: true, context: 200000, output: 8192 },
     { id: "claude-haiku-4-5", name: "Claude Haiku 4.5", reasoning: true, images: true, context: 200000, output: 64000 },
+    { id: "gpt-6-luna", name: "GPT-6 Luna", reasoning: true, images: true, context: 400000, output: 128000 },
     { id: "gpt-5.6-sol", name: "GPT-5.6 Sol", reasoning: true, images: true, context: 400000, output: 128000 },
     { id: "gpt-5.6-terra", name: "GPT-5.6 Terra", reasoning: true, images: true, context: 400000, output: 128000 },
     { id: "gpt-5.6-luna", name: "GPT-5.6 Luna", reasoning: true, images: true, context: 400000, output: 128000 },

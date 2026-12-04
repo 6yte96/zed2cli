@@ -16,7 +16,7 @@
         "apiKey": "zed-ai"
       },
       "models": {
-        "claude-sonnet-4-6": { "name": "Claude Sonnet 4.6" },
+        "gpt-6-luna": { "name": "GPT-6 Luna" },
         "claude-sonnet-5": { "name": "Claude Sonnet 5" },
         "gpt-5.5": { "name": "GPT-5.5" },
         "gpt-5-mini": { "name": "GPT-5 mini" },
@@ -25,5 +25,5 @@
     }
   },
 
-  "model": "zed-ai/claude-sonnet-4-6"
+  "model": "zed-ai/gpt-6-luna"
 }

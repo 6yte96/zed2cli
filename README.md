@@ -146,7 +146,7 @@ OpenCode version and installs the matching build.
 ```bash
 zed2cli install-opencode
 opencode models | grep zed-ai
-opencode run -m zed-ai/claude-sonnet-4-6 "hello"
+opencode run -m zed-ai/gpt-6-luna "hello"
 ```
 
 On OpenCode 2, no login step is needed. As long as `zed2cli token` can resolve
@@ -165,7 +165,7 @@ pi speaks standard OpenAI, so it needs the local bridge proxy running.
 zed2cli proxy              # starts the bridge on http://127.0.0.1:8787/v1
 zed2cli install-pi         # registers the zed-ai provider
 pi --list-models | grep zed-ai
-pi --provider zed-ai --model zed-ai/claude-sonnet-4-6 "hello"
+pi --provider zed-ai --model zed-ai/gpt-6-luna "hello"
 ```
 
 ### Quick start for Hermes or any OpenAI compatible tool
@@ -183,14 +183,19 @@ API key. The proxy ignores the key and authenticates to Zed itself.
 
 ### Models
 
-This catalog was verified against `GET https://cloud.zed.dev/models` using a
-Zed Student plan token. Other plans may expose a different list.
+Your Zed plan decides which models exist. At startup the plugin and the proxy
+call `GET https://cloud.zed.dev/models` with your token, register exactly that
+list, and use the plan's `default_model`. The static list below is the known
+superset, used only when that call cannot be made (offline, expired token).
+
+As of December 2026 a Zed Student plan exposes `gpt-6-luna` (default) and
+`gpt-5.6-luna`. Other plans may expose more.
 
 Anthropic: `claude-sonnet-5`, `claude-sonnet-4-6`, `claude-sonnet-4-5`,
 `claude-haiku-4-5`
 
-OpenAI: `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`, `gpt-5.5`, `gpt-5.4`,
-`gpt-5.3-codex`, `gpt-5.2`, `gpt-5-mini`, `gpt-5-nano`
+OpenAI: `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`, `gpt-5.5`,
+`gpt-5.4`, `gpt-5.3-codex`, `gpt-5.2`, `gpt-5-mini`, `gpt-5-nano`
 
 Google: `gemini-3.1-pro-preview`, `gemini-3.5-flash`, `gemini-3-flash`
 
@@ -364,15 +369,19 @@ port on a network.
 
 ### Verified against the live endpoint
 
-As of 2026, the following were confirmed against `cloud.zed.dev` with a Student
-plan token. `GET /models` returns the full catalog of 16 models. A minimal
-`/completions` request with the correct envelope is accepted and routed. The
-proxy translation was verified end to end, including streaming. The OpenCode 2
-plugin was verified end to end on OpenCode 2.0.29: the provider registers all
-16 models, a streaming reply comes back, and a tool call round trip returns the
-tool output to the model. Zed returns HTTP 451 for every provider from a geo
-blocked region such as a Hong Kong datacenter, even though the token itself is
-valid, because `/models` still returns 200.
+As of December 2026, the following were confirmed against `cloud.zed.dev`.
+`GET /models` returns only the models your plan can use, along with
+`default_model`; on a Student plan that is `gpt-6-luna` and `gpt-5.6-luna`. A
+minimal `/completions` request with the correct envelope is accepted and
+routed: OpenAI models take an OpenAI Responses request (`input`, `instructions`,
+`stream: true`) and stream `response.*` events, while Anthropic and Google
+models keep the Messages shape.
+
+The proxy translation was verified end to end for text, streaming, and tool
+calls. The OpenCode 2 plugin registers the live model list, streams replies, and
+completes tool call round trips. Zed returns HTTP 451 for every provider from a
+geo blocked region such as a Hong Kong datacenter, even though the token itself
+is valid, because `/models` still returns 200.
 
 ### File map
 

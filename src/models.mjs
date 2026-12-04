@@ -1,14 +1,12 @@
 /**
  * Canonical model catalog for Zed-hosted AI models (cloud.zed.dev).
  *
- * Verified on 2026-08-12 against `GET https://cloud.zed.dev/models`
- * using a `token_based_zed_student` session token. This list is
- * authoritative for that plan — the previous hardcoded list used
- * wrong model IDs (e.g. `gpt-5-2` instead of `gpt-5.2`) and a wrong
- * provider name (`openai` instead of `open_ai`), which made every
- * non-Anthropic model fail.
+ * The list below is the offline fallback. Zed decides which models each plan
+ * can use, so the plugin and the proxy call `fetchZedModels()` with the live
+ * token at startup and prefer that answer. This file also keeps the known
+ * superset so a machine without network still has readable names and limits.
  *
- * Refresh the catalog any time with:
+ * Refresh the fallback any time with:
  *   curl -s https://cloud.zed.dev/models -H "authorization: Bearer $ZED_TOKEN"
  */
 
@@ -17,7 +15,7 @@ export const ZED_MODELS_URL = "https://cloud.zed.dev/models";
 export const ZED_VERSION =
     "0.228.0+stable.203.8421009ef8a022df1196d54bb42fd94366ec0988";
 
-export const DEFAULT_MODEL = "claude-sonnet-4-6";
+export const DEFAULT_MODEL = "gpt-6-luna";
 
 /**
  * @typedef {Object} ZedModel
@@ -76,6 +74,16 @@ export const ZED_MODELS = {
     },
 
     // ---- OpenAI (note: provider key is "open_ai", IDs use dots) -----------
+    "gpt-6-luna": {
+        name: "GPT-6 Luna",
+        provider: "open_ai",
+        context: 400000,
+        output: 128000,
+        supportsReasoning: true,
+        supportsImages: true,
+        supportsTools: true,
+        latest: true,
+    },
     "gpt-5.6-sol": {
         name: "GPT-5.6 Sol",
         provider: "open_ai",
@@ -199,6 +207,63 @@ export const ZED_MODELS = {
         latest: false,
     },
 };
+
+/**
+ * Normalize the `GET /models` payload into the catalog shape used above.
+ * The endpoint returns `{ models: [...], default_model, recommended_models }`
+ * and only lists models the current plan can use.
+ */
+export function normalizeZedCatalog(payload) {
+    const list = Array.isArray(payload?.models) ? payload.models : [];
+    const models = {};
+    for (const m of list) {
+        if (!m?.id || m.is_disabled) continue;
+        models[m.id] = {
+            name: m.display_name || m.id,
+            provider: m.provider || "open_ai",
+            context: m.max_token_count ?? m.max_token_count_in_max_mode ?? 0,
+            output: m.max_output_tokens ?? 0,
+            supportsReasoning: Boolean(m.supports_thinking ?? m.supports_reasoning),
+            supportsImages: Boolean(m.supports_images),
+            supportsTools: Boolean(m.supports_tools),
+            latest: Boolean(m.is_latest),
+        };
+    }
+    return {
+        models,
+        defaultModel: payload?.default_model || Object.keys(models)[0] || DEFAULT_MODEL,
+        recommended: Array.isArray(payload?.recommended_models) ? payload.recommended_models : [],
+    };
+}
+
+/**
+ * Fetch the live model catalog for a token. Throws when the request fails so
+ * callers can fall back to the static catalog above.
+ */
+export async function fetchZedModels(token, { url = ZED_MODELS_URL, timeout = 15000 } = {}) {
+    if (!token) throw new Error("no Zed token");
+    const res = await fetch(url, {
+        headers: {
+            accept: "application/json",
+            authorization: `Bearer ${token}`,
+            "user-agent": `Zed/${ZED_VERSION}`,
+        },
+        signal: AbortSignal.timeout(timeout),
+    });
+    if (!res.ok) throw new Error(`GET ${url} failed: HTTP ${res.status}`);
+    return normalizeZedCatalog(await res.json());
+}
+
+/** Static catalog shaped like a live one (offline fallback). */
+export function staticCatalog() {
+    return { models: ZED_MODELS, defaultModel: DEFAULT_MODEL, recommended: [] };
+}
+
+/** Resolve a model id against a specific catalog map. */
+export function resolveModelIn(models, id) {
+    const key = normalizeModelId(id);
+    return models?.[key] ? { id: key, ...models[key] } : null;
+}
 
 /**
  * Normalize a model id the way CLI agents usually write it:

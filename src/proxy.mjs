@@ -35,10 +35,17 @@ import {
     DEFAULT_MODEL,
     normalizeModelId,
     resolveModel,
+    resolveModelIn,
+    fetchZedModels,
+    staticCatalog,
     describeExpiry,
 } from "./models.mjs";
+import { buildEnvelope, zedStreamToOpenAI } from "./protocol.mjs";
 
 const execFileAsync = promisify(execFile);
+
+// Live catalog for the current plan; replaced at startup when /models answers.
+let catalog = staticCatalog();
 const uuid = () => crypto.randomUUID();
 const normalizeToken = (raw) => (raw || "").trim().replace(/^Bearer\s+/i, "").replace(/\s+/g, "");
 
@@ -176,6 +183,26 @@ function createTokenManager(args) {
     return { get: () => token, refresh, loadInitial };
 }
 
+/**
+ * Replace the static catalog with the models this token can actually use.
+ * Keeps the static list on any failure (offline, expired token, 5xx).
+ */
+async function refreshCatalog(token) {
+    try {
+        const live = await fetchZedModels(token);
+        if (Object.keys(live.models).length) {
+            catalog = live;
+            console.error(
+                `[zed-proxy] live catalog: ${Object.keys(live.models).length} model(s), default ${live.defaultModel}`
+            );
+        }
+    } catch (err) {
+        console.error(
+            `[zed-proxy] WARN: live model fetch failed (${err.message}); serving the static catalog`
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------
 // OpenAI -> Zed request translation
 // ---------------------------------------------------------------------------
@@ -287,48 +314,29 @@ function safeJsonParse(str) {
     }
 }
 
-function buildZedPayload(body, args) {
-    const modelId = normalizeModelId(body.model || DEFAULT_MODEL);
-    const model = resolveModel(modelId);
+function buildZedPayload(body, args, catalog) {
+    const ctx = catalog || staticCatalog();
+    const requested = normalizeModelId(body.model || "");
+    let model = resolveModelIn(ctx.models, requested);
+    if (!model && ctx.models !== ZED_MODELS) model = resolveModelIn(ZED_MODELS, requested);
     if (!model) {
         const err = new Error(
-            `Unknown model "${body.model}". Available models: ${Object.keys(ZED_MODELS).join(", ")}`
+            `Unknown model "${body.model}". Available models: ${Object.keys(ctx.models).join(", ")}`
         );
         err.status = 400;
         throw err;
     }
 
-    const { messages, system } = openAiMessagesToZed(body.messages, args.verbose);
-
-    let tools;
-    if (Array.isArray(body.tools)) {
-        tools = body.tools.map(openAiToolToZed).filter(Boolean);
-    }
-
-    const maxTokens = body.max_tokens || body.max_completion_tokens || model.output || 64000;
-    const temperature = body.temperature ?? 1.0;
+    const { system } = openAiMessagesToZed(body.messages, args.verbose);
     const systemPrompt =
         system +
-        `\n\n## Tool Protocol\n- Use native tool_use API only.\n- NEVER output XML tags like <tool_use>.\n- The user already sees tool output. Do not repeat it.`;
+        `\n\n## Tool Protocol\n- Use native tool calls only.\n- NEVER output XML tags like <tool_use>.\n- The user already sees tool output. Do not repeat it.`;
 
-    const providerRequest = {
-        model: modelId,
-        max_tokens: maxTokens,
-        messages,
-        ...(tools && tools.length > 0 && { tools }),
-        system: systemPrompt,
-    };
-
-    return {
-        thread_id: uuid(),
-        prompt_id: uuid(),
-        intent: "user_prompt",
-        provider: model.provider,
-        model: modelId,
-        provider_request: providerRequest,
-        system: systemPrompt,
-        temperature,
-    };
+    return buildEnvelope(body, {
+        modelId: model.id,
+        modelInfo: model,
+        systemPrompt,
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -351,148 +359,6 @@ function openAiChunk(payload) {
     return `data: ${JSON.stringify(payload)}\n\n`;
 }
 
-/**
- * Convert Zed's NDJSON event stream into OpenAI chat.completions SSE.
- * Returns a ReadableStream; finishReason/usage accumulate for non-stream callers.
- */
-function zedStreamToOpenAIStream(zedResponse, onStats) {
-    const reader = zedResponse.body.getReader();
-    const decoder = new TextDecoder();
-    const encoder = new TextEncoder();
-
-    let currentToolCall = null;
-    let roleSent = false;
-    let finishReason = "stop";
-    let usage = null;
-    const id = `chatcmpl-${uuid()}`;
-
-    return new ReadableStream({
-        async start(controller) {
-            let buffer = "";
-            const send = (obj) => controller.enqueue(encoder.encode(openAiChunk(obj)));
-
-            const maybeFinishTool = () => {
-                if (currentToolCall) {
-                    send({
-                        id,
-                        object: "chat.completion.chunk",
-                        created: Math.floor(Date.now() / 1000),
-                        model: currentToolCall.model,
-                        choices: [{
-                            index: 0,
-                            delta: {
-                                tool_calls: [{
-                                    index: currentToolCall.index,
-                                    id: currentToolCall.id,
-                                    type: "function",
-                                    function: {
-                                        name: currentToolCall.name,
-                                        arguments: currentToolCall.arguments,
-                                    },
-                                }],
-                            },
-                        }],
-                    });
-                    currentToolCall = null;
-                }
-            };
-
-            try {
-                while (true) {
-                    const { done, value } = await reader.read();
-                    if (done) break;
-                    buffer += decoder.decode(value, { stream: true });
-                    const lines = buffer.split("\n");
-                    buffer = lines.pop() || "";
-
-                    for (const rawLine of lines) {
-                        const line = rawLine.trim();
-                        if (!line) continue;
-                        let json;
-                        try {
-                            json = JSON.parse(line);
-                        } catch {
-                            continue;
-                        }
-
-                        if (json.status === "stream_ended") {
-                            maybeFinishTool();
-                            if (onStats) onStats({ finishReason, usage, id });
-                            controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-                            return;
-                        }
-
-                        const event = json.event;
-                        if (!event) continue;
-
-                        if (event.type === "message_start") {
-                            usage = event.message?.usage ?? null;
-                            if (!roleSent) {
-                                roleSent = true;
-                                send({
-                                    id,
-                                    object: "chat.completion.chunk",
-                                    created: Math.floor(Date.now() / 1000),
-                                    model: event.message?.model || "",
-                                    choices: [{ index: 0, delta: { role: "assistant" }, finish_reason: null }],
-                                });
-                            }
-                        } else if (event.type === "content_block_start" && event.content_block?.type === "tool_use") {
-                            currentToolCall = {
-                                index: event.index ?? 0,
-                                id: event.content_block.id || uuid(),
-                                name: event.content_block.name,
-                                arguments: "",
-                                model: "",
-                            };
-                            // Zed sends an empty `input: {}` placeholder on start;
-                            // only seed from it when it actually carries a payload.
-                            const input = event.content_block.input;
-                            if (input && typeof input === "object" && Object.keys(input).length > 0) {
-                                currentToolCall.arguments += JSON.stringify(input);
-                            }
-                        } else if (event.type === "content_block_delta" && event.delta?.partial_json) {
-                            if (currentToolCall) currentToolCall.arguments += event.delta.partial_json;
-                        } else if (event.type === "content_block_delta" && event.delta?.text) {
-                            send({
-                                id,
-                                object: "chat.completion.chunk",
-                                created: Math.floor(Date.now() / 1000),
-                                model: currentToolCall?.model || "",
-                                choices: [{ index: 0, delta: { content: event.delta.text }, finish_reason: null }],
-                            });
-                        } else if (event.type === "content_block_stop") {
-                            maybeFinishTool();
-                        } else if (event.type === "message_delta") {
-                            if (event.usage) usage = event.usage;
-                            if (event.delta?.stop_reason) {
-                                finishReason = event.delta.stop_reason === "tool_use" ? "tool_calls" : "stop";
-                            }
-                        } else if (event.type === "message_stop") {
-                            maybeFinishTool();
-                            send({
-                                id,
-                                object: "chat.completion.chunk",
-                                created: Math.floor(Date.now() / 1000),
-                                model: "",
-                                choices: [{ index: 0, delta: {}, finish_reason: finishReason }],
-                            });
-                        }
-                    }
-                }
-                maybeFinishTool();
-                if (onStats) onStats({ finishReason, usage, id });
-                controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-            } catch (err) {
-                controller.error(err);
-            } finally {
-                try { await reader.cancel(); } catch { /* ignore */ }
-                controller.close();
-            }
-        },
-    });
-}
-
 // ---------------------------------------------------------------------------
 // HTTP handlers
 // ---------------------------------------------------------------------------
@@ -513,7 +379,7 @@ function openAiError(status, message, type = "zed_error", code = null) {
 async function handleModels(res) {
     json(res, 200, {
         object: "list",
-        data: Object.entries(ZED_MODELS).map(([id, m]) => ({
+        data: Object.entries(catalog.models).map(([id, m]) => ({
             id,
             object: "model",
             created: 0,
@@ -540,7 +406,7 @@ async function handleChatCompletions(req, res, tokenManager, args) {
 
     let zedPayload;
     try {
-        zedPayload = buildZedPayload(body, args);
+        zedPayload = buildZedPayload(body, args, catalog);
     } catch (err) {
         return json(res, err.status || 400, openAiError(err.status || 400, err.message));
     }
@@ -580,7 +446,10 @@ async function handleChatCompletions(req, res, tokenManager, args) {
 
     if (result.error?.status === 401 && tokenManager.refresh) {
         const refreshed = await tokenManager.refresh();
-        if (refreshed) result = await doRequest(tokenManager.get());
+        if (refreshed) {
+            await refreshCatalog(tokenManager.get());
+            result = await doRequest(tokenManager.get());
+        }
     }
 
     if (result.error) {
@@ -601,7 +470,7 @@ async function handleChatCompletions(req, res, tokenManager, args) {
             "cache-control": "no-cache",
             connection: "keep-alive",
         });
-        const sse = zedStreamToOpenAIStream(zedRes, null);
+        const sse = zedStreamToOpenAI(zedRes, { model: modelId });
         const reader = sse.getReader();
         try {
             while (true) {
@@ -626,9 +495,12 @@ async function handleChatCompletions(req, res, tokenManager, args) {
     let finishReason = "stop";
     let usage = null;
     let toolCalls = [];
-    const chunks = zedStreamToOpenAIStream(zedRes, (stats) => {
-        finishReason = stats.finishReason;
-        usage = stats.usage;
+    const chunks = zedStreamToOpenAI(zedRes, {
+        model: modelId,
+        onStats: (stats) => {
+            finishReason = stats.finishReason;
+            usage = stats.usage;
+        },
     });
     const reader = chunks.getReader();
     const decoder = new TextDecoder();
@@ -702,6 +574,7 @@ async function main() {
     const args = parseArgs(process.argv.slice(2));
     const tokenManager = createTokenManager(args);
     await tokenManager.loadInitial();
+    await refreshCatalog(tokenManager.get());
 
     const server = http.createServer(async (req, res) => {
         const url = new URL(req.url, `http://${req.headers.host}`);
@@ -718,7 +591,7 @@ async function main() {
                     ok: true,
                     service: "zed-open bridge proxy",
                     endpoint: args.endpoint,
-                    models: Object.keys(ZED_MODELS).length,
+                    models: Object.keys(catalog.models).length,
                     tokenSource: process.env.ZED_TOKEN
                         ? "env"
                         : args.tokenFile
@@ -727,7 +600,7 @@ async function main() {
                             ? "script"
                             : "none",
                     token: describeExpiry(tokenManager.get()),
-                    defaultModel: DEFAULT_MODEL,
+                    defaultModel: catalog.defaultModel || DEFAULT_MODEL,
                 });
             } else {
                 json(res, 404, openAiError(404, `Not found: ${path}`));
@@ -743,7 +616,7 @@ async function main() {
     server.listen(args.port, args.host, () => {
         console.log(`[zed-proxy] listening on http://${args.host}:${args.port}`);
         console.log(`[zed-proxy] forwarding to ${args.endpoint}`);
-        console.log(`[zed-proxy] models served: ${Object.keys(ZED_MODELS).length} (${Object.keys(ZED_MODELS).join(", ")})`);
+        console.log(`[zed-proxy] models served: ${Object.keys(catalog.models).length} (${Object.keys(catalog.models).join(", ")})`);
         if (args.tokenScript) {
             console.log(`[zed-proxy] token: via script (auto-refresh on expiry) "${args.tokenScript}"`);
         } else if (process.env.ZED_TOKEN) {

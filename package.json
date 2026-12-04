@@ -1,6 +1,6 @@
 {
   "name": "zed2cli",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Use Zed-hosted AI models from opencode, pi, hermes, or any OpenAI compatible CLI through your Zed subscription, without running Zed.",
   "type": "module",
   "bin": {
@@ -11,6 +11,7 @@
     "src/index.mjs",
     "src/index.v1.mjs",
     "src/models.mjs",
+    "src/protocol.mjs",
     "src/proxy.mjs",
     "src/package.json",
     "src/pi/zed-ai.mjs",
@@ -64,6 +65,6 @@
   },
   "scripts": {
     "check-models": "node scripts/check-models.mjs",
-    "prepublishOnly": "node --check cli.mjs && node --check src/index.mjs && node --check src/index.v1.mjs && node --check src/models.mjs && node --check src/proxy.mjs && node --check src/pi/zed-ai.mjs && node scripts/check-models.mjs && bash -n scripts/*.sh"
+    "prepublishOnly": "node --check cli.mjs && node --check src/index.mjs && node --check src/index.v1.mjs && node --check src/models.mjs && node --check src/protocol.mjs && node --check src/proxy.mjs && node --check src/pi/zed-ai.mjs && node scripts/check-models.mjs && bash -n scripts/*.sh"
   }
 }

@@ -97,7 +97,7 @@ Then verify:
 ```bash
 zed2cli doctor                                   # token expiry + plugin version
 opencode models | grep zed-ai                    # expect 16 zed-ai models
-opencode run -m zed-ai/claude-sonnet-4-6 "hello"
+opencode run -m zed-ai/gpt-6-luna "hello"
 ```
 
 On OpenCode 2 there is no login step. The plugin reads your token from the
@@ -119,7 +119,7 @@ zed2cli install-pi
 
 # 3) Verify and use
 pi --list-models | grep zed-ai
-pi --provider zed-ai --model zed-ai/claude-sonnet-4-6 "explain this repo"
+pi --provider zed-ai --model zed-ai/gpt-6-luna "explain this repo"
 # set it as your default in `pi config`
 ```
 

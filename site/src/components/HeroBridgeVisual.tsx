@@ -22,7 +22,7 @@ const AGENT_PRESETS: AgentPreset[] = [
     badge: "v2 Plugin",
     mode: "In-Process Hook",
     transport: "Memory IPC (no proxy)",
-    command: 'opencode run -m zed-ai/claude-sonnet-4-6 "optimize parser"',
+    command: 'opencode run -m zed-ai/gpt-6-luna "optimize parser"',
     hookDetail: 'ctx.session.hook("http.request") ➔ rewrites envelope',
   },
   {
@@ -31,7 +31,7 @@ const AGENT_PRESETS: AgentPreset[] = [
     badge: "Extension",
     mode: "Local Proxy",
     transport: "HTTP 127.0.0.1:8787",
-    command: 'pi --provider zed-ai --model zed-ai/gpt-5.6-sol "refactor bridge"',
+    command: 'pi --provider zed-ai --model zed-ai/gpt-6-luna "refactor bridge"',
     hookDetail: "pi.registerProvider() ➔ OpenAI SSE adapter",
   },
   {
@@ -40,7 +40,7 @@ const AGENT_PRESETS: AgentPreset[] = [
     badge: "OpenAI API",
     mode: "Bridge Proxy",
     transport: "HTTP 127.0.0.1:8787/v1",
-    command: 'curl -s http://127.0.0.1:8787/v1/chat/completions -d \'{"model":"gemini-3.5-flash"}\'',
+    command: 'curl -s http://127.0.0.1:8787/v1/chat/completions -d \'{"model":"gpt-6-luna"}\'',
     hookDetail: "POST /v1/chat/completions ➔ NDJSON stream",
   },
 ];
@@ -55,45 +55,31 @@ interface ModelOption {
 
 const FEATURED_MODELS: ModelOption[] = [
   {
-    id: "claude-sonnet-4-6",
-    label: "Claude Sonnet 4.6",
-    provider: "Anthropic",
-    context: "1M tokens",
-    sampleStream: [
-      "event: message_start (role: assistant)",
-      "content_block_start: text",
-      "delta: 'Reading token cache from ~/.zed_jwt_token...'",
-      "delta: ' Verified valid for 50 min. Connecting stream.'",
-      "delta: ' -> Translated OpenAI request to cloud.zed.dev.'",
-      "event: stream_ended (HTTP 200 OK)",
-    ],
-  },
-  {
-    id: "gpt-5.6-sol",
-    label: "GPT-5.6 Sol",
+    id: "gpt-6-luna",
+    label: "GPT-6 Luna",
     provider: "OpenAI",
     context: "400K tokens",
     sampleStream: [
-      "event: message_start (model: gpt-5.6-sol)",
-      "content_block_start: text",
-      "delta: 'Resolved credentials via system keyring.'",
-      "delta: ' Transformed tool_use schema into provider_request.'",
-      "delta: ' -> Streaming response chunks to terminal.'",
-      "event: stream_ended (HTTP 200 OK)",
+      "event: response.created (model: gpt-6-luna)",
+      "response.output_item.added",
+      "delta: 'Reading token cache from ~/.zed_jwt_token...'",
+      "delta: ' Verified valid for 50 min. Connecting stream.'",
+      "delta: ' -> Translated OpenAI request to cloud.zed.dev.'",
+      "event: response.completed (HTTP 200 OK)",
     ],
   },
   {
-    id: "gemini-3.5-flash",
-    label: "Gemini 3.5 Flash",
-    provider: "Google",
-    context: "1M tokens",
+    id: "gpt-5.6-luna",
+    label: "GPT-5.6 Luna",
+    provider: "OpenAI",
+    context: "400K tokens",
     sampleStream: [
-      "event: message_start (model: gemini-3.5-flash)",
-      "content_block_start: text",
-      "delta: 'cf-ray edge verification passed.'",
-      "delta: ' Zero runtime dependencies active.'",
-      "delta: ' -> Completed tool call loop without Zed GUI.'",
-      "event: stream_ended (HTTP 200 OK)",
+      "event: response.created (model: gpt-5.6-luna)",
+      "response.output_item.added",
+      "delta: 'Resolved credentials via system keyring.'",
+      "delta: ' Mapped tools to Responses API functions.'",
+      "delta: ' -> Streaming response chunks to terminal.'",
+      "event: response.completed (HTTP 200 OK)",
     ],
   },
 ];
@@ -101,7 +87,7 @@ const FEATURED_MODELS: ModelOption[] = [
 export function HeroBridgeVisual() {
   const { telemetry, links } = PROJECT_CONFIG;
   const [activeAgent, setActiveAgent] = useState<AgentId>("opencode");
-  const [activeModelId, setActiveModelId] = useState<string>("claude-sonnet-4-6");
+  const [activeModelId, setActiveModelId] = useState<string>("gpt-6-luna");
   const [streamStep, setStreamStep] = useState(0);
   const [pulseActive, setPulseActive] = useState(true);
 

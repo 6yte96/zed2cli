@@ -12,7 +12,7 @@
  *   3. Sample terminal sessions are allowed as demonstrations, but the
  *      commands, paths, and formats must match what the tool really does.
  *
- * Source of the counts and flags: src/models.mjs (16 models), package.json
+ * Source of the counts and flags: src/models.mjs (17 known models), package.json
  * (no runtime dependencies), scripts/zed-refresh-daemon.sh (50 minute loop).
  * ============================================================================
  */
@@ -24,7 +24,7 @@ export interface ProjectConfig {
     keywords: string[];
     url: string;
     author: string;
-    /** shown in footer version line, e.g. "v2.0.0" */
+    /** shown in footer version line, e.g. "v2.1.0" */
     version: string;
   };
   brand: {
@@ -41,7 +41,7 @@ export interface ProjectConfig {
     label: string;
   }[];
   hero: {
-    /** the only metadata worth showing, e.g. "v2.0.0" */
+    /** the only metadata worth showing, e.g. "v2.1.0" */
     issueBadge: string;
     titleLines: {
       before: string;
@@ -183,7 +183,7 @@ export const PROJECT_CONFIG: ProjectConfig = {
     ],
     url: "https://6yte96.github.io/zed2cli/",
     author: "6yte96",
-    version: "v2.0.0",
+    version: "v2.1.0",
   },
   brand: {
     name: "zed2cli",
@@ -198,7 +198,7 @@ export const PROJECT_CONFIG: ProjectConfig = {
     { id: "models", label: "Models" },
   ],
   hero: {
-    issueBadge: "v2.0.0",
+    issueBadge: "v2.1.0",
     titleLines: {
       before: "Use your Zed plan",
       highlight: "from any CLI agent",
@@ -226,9 +226,9 @@ export const PROJECT_CONFIG: ProjectConfig = {
   },
   telemetry: {
     label: "At a Glance",
-    updatedText: "Catalog verified against cloud.zed.dev, v2.0.0",
+    updatedText: "Live catalog from cloud.zed.dev, v2.1.0",
     stats: [
-      { number: "16", label: "Zed Models" },
+      { number: "17", label: "Known Models" },
       { number: "0", label: "Runtime Deps" },
       { number: "50", label: "Min Token Refresh" },
     ],
@@ -311,10 +311,10 @@ export const PROJECT_CONFIG: ProjectConfig = {
       tech: "SHARED MODULE",
       title: "One source of truth",
       description:
-        "src/models.mjs lists all 16 models with their provider key, context size, output size, and capability flags. The plugin and the proxy both import it, and a check fails the build when the pi copy drifts.",
+        "src/models.mjs holds the known model catalog with provider keys, context sizes, and capability flags. At startup the plugin and the proxy replace it with the live list from your plan, and a check fails the build when the pi copy drifts.",
       repoLinkText: "src/models.mjs",
       repoHref: `${BLOB}/src/models.mjs`,
-      stamp: { label: "MODELS", value: "16" },
+      stamp: { label: "MODELS", value: "live" },
       meta: "checked by npm run check-models",
       tilt: "tilt-down",
     },
@@ -334,12 +334,10 @@ $ zed2cli install-opencode
   installed the plugin for the v2 API
 
 $ opencode models | grep zed-ai
-  zed-ai/claude-sonnet-4-6
-  zed-ai/gpt-5.6-sol
-  zed-ai/gemini-3.5-flash
-  ... 13 more
+  zed-ai/gpt-6-luna
+  zed-ai/gpt-5.6-luna
 
-$ opencode run -m zed-ai/claude-sonnet-4-6 "say hello in one word"
+$ opencode run -m zed-ai/gpt-6-luna "say hello in one word"
   hello`,
       },
       {
@@ -354,14 +352,12 @@ $ zed2cli install-pi
   registered the zed-ai provider with pi
 
 $ pi --list-models | grep zed-ai
-  zed-ai/claude-sonnet-4-6
-  zed-ai/gpt-5.6-sol
-  ... 14 more
+  zed-ai/gpt-6-luna
+  zed-ai/gpt-5.6-luna
 
 $ curl -s http://127.0.0.1:8787/v1/models | jq '.data[].id'
-  "claude-sonnet-4-6"
-  "gpt-5.6-sol"
-  ... 14 more`,
+  "gpt-6-luna"
+  "gpt-5.6-luna"`,
       },
       {
         id: "doctor",
@@ -394,8 +390,6 @@ Integration:
       },
       {
         name: "Claude Sonnet 4.6",
-        isTarget: true,
-        highlight: true,
         metrics: ["Anthropic", "1,000,000", "64,000", "yes"],
       },
       {
@@ -405,6 +399,12 @@ Integration:
       {
         name: "Claude Haiku 4.5",
         metrics: ["Anthropic", "200,000", "64,000", "yes"],
+      },
+      {
+        name: "GPT-6 Luna",
+        isTarget: true,
+        highlight: true,
+        metrics: ["OpenAI", "400,000", "128,000", "yes"],
       },
       {
         name: "GPT-5.6 Sol",
@@ -455,7 +455,7 @@ Integration:
         metrics: ["Google", "1,048,576", "65,535", "yes"],
       },
     ],
-    note: "All 16 models support tools and images. Reasoning is the supportsReasoning flag from src/models.mjs. The default model is claude-sonnet-4-6.",
+    note: "Zed returns the models your plan can use. On a Student plan in December 2026 that is GPT-6 Luna and GPT-5.6 Luna; the table is the known superset. The default is GPT-6 Luna.",
     pill: "Catalog Verified",
   },
   architecture: {
@@ -476,7 +476,7 @@ Integration:
       {
         tag: "CATALOG",
         name: "Shared model catalog",
-        role: "src/models.mjs is the single source of truth for the 16 models, their provider keys, and their capability flags. The plugin and the proxy both import it.",
+        role: "src/models.mjs holds the known catalog, and src/protocol.mjs builds the request shape each provider expects. At startup the plugin and the proxy replace the catalog with the live list from your plan.",
       },
       {
         tag: "TOKENS",
@@ -495,12 +495,12 @@ Integration:
     shareTitle: "zed2cli, use your Zed hosted models from any CLI agent",
   },
   publish: {
-    version: "2.0.0",
+    version: "2.1.0",
     npmUrl: "https://www.npmjs.com/package/zed2cli",
     pagesUrl: "https://6yte96.github.io/zed2cli/",
     node: "18 or newer",
     license: "MIT",
-    updated: "2026-10",
+    updated: "2026-12",
   },
   links: {
     github: GITHUB,

@@ -128,10 +128,10 @@ if [ "$API" = "v2" ]; then
     echo "  1. Make sure a Zed token is available: run 'zed2cli token' (uses the Zed keyring)"
     echo "     or export ZED_TOKEN=eyJ...   (the plugin also reads ~/.zed_jwt_token)"
     echo "  2. opencode models  (look for zed-ai/... lines)"
-    echo "  3. opencode run -m zed-ai/claude-sonnet-4-6 \"hello\""
+    echo "  3. opencode run -m zed-ai/gpt-6-luna \"hello\""
 else
     echo "  1. opencode providers login --provider zed-ai --method \"Login with Zed Session Token\""
     echo "     (or just: export ZED_TOKEN=eyJ...)"
     echo "  2. opencode models zed-ai"
-    echo "  3. opencode run -m zed-ai/claude-sonnet-4-6 \"hello\""
+    echo "  3. opencode run -m zed-ai/gpt-6-luna \"hello\""
 fi

@@ -33,7 +33,7 @@ HDRS="/tmp/geo-hdrs.$$"
 BODY="$(curl -s -w '\n%{http_code}' -D "$HDRS" 'https://cloud.zed.dev/completions' \
     -H "authorization: Bearer $TOKEN" \
     -H 'content-type: application/json' \
-    -d '{"thread_id":"","prompt_id":"","intent":"user_prompt","provider":"anthropic","model":"claude-sonnet-4-6","provider_request":{"model":"claude-sonnet-4-6","max_tokens":8,"messages":[{"role":"user","content":[{"type":"text","text":"hi"}]}]}}')"
+    -d '{"thread_id":"","prompt_id":"","intent":"user_prompt","provider":"open_ai","model":"gpt-6-luna","provider_request":{"model":"gpt-6-luna","stream":true,"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}],"max_output_tokens":16}}')"
 CODE="$(echo "$BODY" | tail -1)"
 MSG="$(echo "$BODY" | sed '$d')"
 CFRAY="$(grep -i '^cf-ray:' "$HDRS" 2>/dev/null | tr -d '\r' | awk '{print $2}')"

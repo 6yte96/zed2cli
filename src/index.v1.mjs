@@ -17,7 +17,6 @@
  *   ZED_ENDPOINT   - completions endpoint (default: https://cloud.zed.dev/completions)
  *   ZED_VERSION    - Zed version header (default: pinned stable build)
  */
-import crypto from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { readFile } from "node:fs/promises";
@@ -27,7 +26,9 @@ import {
     ZED_VERSION,
     DEFAULT_MODEL,
     resolveModel,
+    resolveModelIn,
 } from "./models.mjs";
+import { buildEnvelope, zedStreamToOpenAI } from "./protocol.mjs";
 
 export async function ZedAiPlugin({ client }) {
     const zedEndpoint = process.env.ZED_ENDPOINT || ZED_ENDPOINT;
@@ -49,104 +50,17 @@ export async function ZedAiPlugin({ client }) {
         return (value || "").trim().replace(/^Bearer\s+/i, "").replace(/\s+/g, "");
     }
 
-    function contentToBlocks(content) {
-        if (typeof content === "string") {
-            return content ? [{ type: "text", text: content }] : [];
-        }
-        if (!Array.isArray(content)) return [];
-        return content.map(block => {
-            if (!block) return null;
-            if (block.type === "text") return { type: "text", text: block.text || "" };
-            if (block.type === "image_url") {
-                const url = block.image_url?.url || "";
-                const m = url.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/s);
-                if (m) {
-                    return {
-                        type: "image",
-                        source: { type: "base64", media_type: m[1], data: m[2] },
-                    };
-                }
-                return null;
-            }
-            // Anthropic-style blocks pass through (tool_use / tool_result / image)
-            return block;
-        }).filter(Boolean);
-    }
-
-    // Normalize OpenAI chat.completions (and tolerant of Anthropic blocks) -> Zed messages
-    function normalizeMessages(messages) {
-        const clean = [];
-        for (const m of messages || []) {
-            if (!m) continue;
-            if (m.role === "system") continue; // carried separately
-            if (m.role === "user") {
-                clean.push({ role: "user", content: contentToBlocks(m.content) });
-            } else if (m.role === "assistant") {
-                const blocks = contentToBlocks(m.content);
-                for (const tc of m.tool_calls || []) {
-                    blocks.push({
-                        type: "tool_use",
-                        id: tc.id || crypto.randomUUID(),
-                        name: tc.function?.name,
-                        input: safeJsonParse(tc.function?.arguments) || {},
-                    });
-                }
-                if (blocks.length) clean.push({ role: "assistant", content: blocks });
-            } else if (m.role === "tool") {
-                let text = "";
-                if (typeof m.content === "string") text = m.content;
-                else if (Array.isArray(m.content)) text = m.content.map(b => b.text ?? "").join("");
-                else if (m.content) text = JSON.stringify(m.content);
-                clean.push({
-                    role: "user",
-                    content: [{
-                        type: "tool_result",
-                        tool_use_id: m.tool_call_id,
-                        content: [{ type: "text", text: text || "" }],
-                        is_error: false,
-                    }],
-                });
-            }
-        }
-        return clean;
-    }
-
     function buildZedPayload(originalBody) {
-        const { messages = [], system, tools, max_tokens, temperature } = originalBody;
-        const model = resolveModel(originalBody.model) ? originalBody.model : DEFAULT_MODEL;
-        const modelInfo = ZED_MODELS[model];
+        const requested = resolveModel(originalBody.model)?.id || DEFAULT_MODEL;
+        const modelInfo = resolveModelIn(ZED_MODELS, requested) || ZED_MODELS[DEFAULT_MODEL];
+        const systemPrompt = (originalBody.system || "") +
+            `\n\n## Tool Protocol\n- You have access to: terminal, read_file, edit_file, grep, list_directory, find_path, create_directory, delete_path, move_path, copy_path, now, open, fetch, web_search.\n- Use native tool calls only.\n- NEVER output XML tags like <tool_use>.\n- The user already sees tool output. Do not repeat it.`;
 
-        let cleanTools;
-        if (Array.isArray(tools)) {
-            cleanTools = tools.map(t => {
-                const fn = t.function || t;
-                return {
-                    name: fn.name,
-                    description: fn.description,
-                    input_schema: fn.parameters || fn.input_schema || { type: "object", properties: {} }
-                };
-            }).filter(t => t.name);
-        }
-
-        const systemPrompt = (system || "") +
-            `\n\n## Tool Protocol\n- You have access to: terminal, read_file, edit_file, grep, list_directory, find_path, create_directory, delete_path, move_path, copy_path, now, open, fetch, web_search.\n- Use native tool_use API only.\n- NEVER output XML tags like <tool_use>.\n- The user already sees tool output. Do not repeat it.\n- End every response with an 'Automatic Checklist' (- [ ]).`;
-
-        return {
-            thread_id: crypto.randomUUID(),
-            prompt_id: crypto.randomUUID(),
-            intent: "user_prompt",
-            provider: modelInfo.provider,
-            model,
-            provider_request: {
-                model,
-                max_tokens: max_tokens || modelInfo.output || 64000,
-                messages: normalizeMessages(messages),
-                ...(cleanTools && cleanTools.length > 0 && { tools: cleanTools }),
-                system: systemPrompt
-            },
-            system: systemPrompt,
-            temperature: temperature || 1.0
-        };
+        return buildEnvelope(originalBody, {
+            modelId: modelInfo.id,
+            modelInfo,
+            systemPrompt,
+        });
     }
 
     async function zedFetch(input, init) {
@@ -181,67 +95,8 @@ export async function ZedAiPlugin({ client }) {
             });
         }
 
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        const encoder = new TextEncoder();
-
-        const stream = new ReadableStream({
-            async start(controller) {
-                let buffer = "";
-                let currentToolCall = null;
-                try {
-                    while (true) {
-                        const { done, value } = await reader.read();
-                        if (done) break;
-
-                        buffer += decoder.decode(value, { stream: true });
-                        const lines = buffer.split("\n");
-                        buffer = lines.pop() || "";
-
-                        for (const line of lines) {
-                            const trimmed = line.trim();
-                            if (!trimmed) continue;
-                            try {
-                                const json = JSON.parse(trimmed);
-                                const event = json.event;
-                                if (!event) continue;
-
-                                let chunk;
-                                if (event.type === "content_block_start" && event.content_block?.type === "tool_use") {
-                                    currentToolCall = {
-                                        index: event.index,
-                                        id: event.content_block.id,
-                                        type: "function",
-                                        function: { name: event.content_block.name, arguments: "" }
-                                    };
-                                } else if (event.type === "content_block_delta" && event.delta?.partial_json) {
-                                    if (currentToolCall) currentToolCall.function.arguments += event.delta.partial_json;
-                                } else if (event.type === "content_block_stop") {
-                                    if (currentToolCall) {
-                                        chunk = { choices: [{ delta: { tool_calls: [currentToolCall] } }] };
-                                        currentToolCall = null;
-                                    }
-                                } else if (event.type === "content_block_delta" && event.delta?.text) {
-                                    chunk = { choices: [{ delta: { content: event.delta.text } }] };
-                                } else if (event.type === "message_start") {
-                                    chunk = { choices: [{ delta: { role: "assistant" } }] };
-                                } else if (event.type === "message_delta" && event.delta?.stop_reason) {
-                                    chunk = { choices: [{ finish_reason: event.delta.stop_reason === "tool_use" ? "tool_calls" : "stop", delta: {} }] };
-                                }
-
-                                if (chunk) {
-                                    controller.enqueue(encoder.encode(`data: ${JSON.stringify(chunk)}\n\n`));
-                                }
-                            } catch (e) { /* skip non-JSON keepalives */ }
-                        }
-                    }
-                } catch (error) {
-                    controller.error(error);
-                } finally {
-                    controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-                    controller.close();
-                }
-            }
+        const stream = zedStreamToOpenAI(response, {
+            model: originalBody.model || DEFAULT_MODEL,
         });
 
         return new Response(stream, {
